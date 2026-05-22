@@ -2,3 +2,4 @@ horizon
 *.test
 *.o
 *.dSYM
+*.recheck
