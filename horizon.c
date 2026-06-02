@@ -1,3 +1,4 @@
+=== horizon ===
 /*
  * horizon.c - Schwarzschild black hole renderer
  *
@@ -164,3 +165,4 @@ int main(void) {
     }
     return 0;
 }
+
