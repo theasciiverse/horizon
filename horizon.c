@@ -1,168 +1,196 @@
-=== horizon ===
-/*
- * horizon.c - Schwarzschild black hole renderer
- *
- * Real-time ray-traced rendering of a non-rotating black hole
- * with a glowing accretion disk and gravitational lensing of
- * the background. Light rays are integrated step-by-step under
- * a 1/r^3 acceleration that approximates the geodesic equation
- * for a Schwarzschild photon.
- *
- * Build:  gcc horizon.c -o horizon -lm
- * Run:    ./horizon
- */
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <SDL2/SDL.h>
 #include <math.h>
-#include <unistd.h>
+#include <stdio.h>
+#include <stdint.h>
 
-#define WIDTH        80
-#define HEIGHT       32
+#define W 1280
+#define H 720
 
-/* ---------- vector helpers ---------- */
-typedef struct { float x, y, z; } V3;
-static inline V3 v3(float x, float y, float z) { V3 r = {x, y, z}; return r; }
-static inline V3 vadd(V3 a, V3 b) { return v3(a.x+b.x, a.y+b.y, a.z+b.z); }
-static inline V3 vsub(V3 a, V3 b) { return v3(a.x-b.x, a.y-b.y, a.z-b.z); }
-static inline V3 vmul(V3 a, float s) { return v3(a.x*s, a.y*s, a.z*s); }
-static inline V3 vmix(V3 a, V3 b, float t) {
-    return v3(a.x*(1-t)+b.x*t, a.y*(1-t)+b.y*t, a.z*(1-t)+b.z*t);
-}
-static inline float vdot(V3 a, V3 b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
-static inline float vlen(V3 a) { return sqrtf(vdot(a,a)); }
-static inline V3 vnorm(V3 a) { float l = vlen(a); return v3(a.x/l, a.y/l, a.z/l); }
-static inline V3 vcross(V3 a, V3 b) {
-    return v3(a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x);
+typedef struct { float x,y,z; } V3;
+
+static inline V3 v3(float x,float y,float z){V3 v={x,y,z};return v;}
+static inline V3 add(V3 a,V3 b){return v3(a.x+b.x,a.y+b.y,a.z+b.z);}
+static inline V3 sub(V3 a,V3 b){return v3(a.x-b.x,a.y-b.y,a.z-b.z);}
+static inline V3 mul(V3 a,float s){return v3(a.x*s,a.y*s,a.z*s);}
+static inline float dot(V3 a,V3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+static inline float len(V3 a){return sqrtf(dot(a,a));}
+static inline V3 norm(V3 a){float l=len(a); return mul(a,1.0f/l);}
+static inline V3 cross(V3 a,V3 b){
+    return v3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);
 }
 
-/* ---------- black hole params ---------- */
-static const float RS            = 1.0f;          /* Schwarzschild radius          */
-static const float EVENT_HORIZON = 1.05f;         /* photon-capture radius         */
-static const float R_INNER       = 2.6f;          /* disk inner radius             */
-static const float R_OUTER       = 7.5f;          /* disk outer radius             */
-static const float ESCAPE_R      = 40.0f;         /* declare photon "escaped"      */
-static const int   MAX_STEPS     = 260;
-static const float STEP          = 0.18f;
+static float RS=1.0f;
+static float EH=1.1f;
+static float DIN=2.5f;
+static float DOUT=8.0f;
 
-/* ---------- shading helpers ---------- */
-static V3 sky(V3 dir) {
-    float t = 0.5f * (dir.y + 1.0f);
-    V3 deep = v3(0.02f, 0.01f, 0.05f);
-    V3 high = v3(0.06f, 0.02f, 0.12f);
-    V3 c = vmix(deep, high, t);
-    /* deterministic "star" sprinkle from direction */
-    float h = sinf(dir.x * 91.345f + dir.y * 47.853f + dir.z * 73.156f) * 4321.7f;
-    h -= floorf(h);
-    if (h > 0.9985f) return v3(0.95f, 0.95f, 1.00f);
-    if (h > 0.9970f) return v3(0.55f, 0.55f, 0.70f);
+static inline float fractf(float x){ return x-floorf(x); }
+
+static V3 sky(V3 d){
+    float t=0.5f*(d.y+1.0f);
+    V3 c=v3(0.01f+0.04f*t,0.01f+0.02f*t,0.04f+0.08f*t);
+
+    float h=sinf(d.x*91+d.y*37+d.z*53)*43758.5f;
+    h=fractf(h);
+    if(h>0.9985f) return v3(4,4,4);
+    if(h>0.997f) return v3(1.5f,1.5f,2.5f);
+
     return c;
 }
 
-static V3 disk_color(float r, float phi) {
-    float frac = (r - R_INNER) / (R_OUTER - R_INNER);
-    if (frac < 0) frac = 0;
-    if (frac > 1) frac = 1;
-    /* hot white-yellow at the inner edge, deep red at the outer */
-    V3 hot  = v3(1.00f, 0.95f, 0.75f);
-    V3 cool = v3(0.55f, 0.10f, 0.02f);
-    V3 c = vmix(hot, cool, frac);
-    /* swirl: gentle radial + angular ripple */
-    float swirl = 0.7f + 0.3f * sinf(phi * 6.0f + r * 2.5f);
-    return vmul(c, swirl);
+static V3 disk(float r,float phi){
+    float t=(r-DIN)/(DOUT-DIN);
+    if(t<0)t=0;
+    if(t>1)t=1;
+
+    V3 hot=v3(6.0f,5.0f,4.0f);
+    V3 cool=v3(1.5f,0.25f,0.05f);
+
+    V3 c=v3(
+        hot.x*(1-t)+cool.x*t,
+        hot.y*(1-t)+cool.y*t,
+        hot.z*(1-t)+cool.z*t
+    );
+
+    float spiral=0.65f+0.35f*sinf(phi*10+r*3);
+    return mul(c,spiral);
 }
 
-/* ---------- photon integrator ---------- */
-static V3 trace_photon(V3 pos, V3 dir) {
-    float prev_y = pos.y;
-    V3    prev   = pos;
+static V3 trace(V3 pos,V3 dir){
 
-    for (int i = 0; i < MAX_STEPS; i++) {
-        float r = vlen(pos);
+    float py=pos.y;
+    V3 prev=pos;
 
-        if (r < EVENT_HORIZON) return v3(0.0f, 0.0f, 0.0f);   /* swallowed */
-        if (r > ESCAPE_R)       return sky(dir);              /* escaped   */
+    for(int i=0;i<320;i++){
 
-        /* Apply gravitational pull on the photon.
-         * Choosing -1.5 * RS / r^3 * r_vec roughly matches the
-         * Schwarzschild light-bending angle 4GM/(c^2 b) for grazing rays. */
-        float r3 = r * r * r;
-        V3 accel = vmul(pos, -1.5f * RS / r3);
-        dir = vnorm(vadd(dir, vmul(accel, STEP)));
+        float r=len(pos);
 
-        prev = pos;
-        prev_y = pos.y;
-        pos = vadd(pos, vmul(dir, STEP));
+        if(r<EH) return v3(0,0,0);
 
-        /* Disk crossing in y = 0 plane */
-        if (prev_y * pos.y < 0.0f) {
-            float t = prev_y / (prev_y - pos.y);
-            V3 cross = vadd(prev, vmul(vsub(pos, prev), t));
-            float cr = sqrtf(cross.x * cross.x + cross.z * cross.z);
-            if (cr >= R_INNER && cr <= R_OUTER) {
-                float phi = atan2f(cross.z, cross.x);
-                return disk_color(cr, phi);
+        if(r>60) return sky(dir);
+
+        float r3=r*r*r;
+        V3 accel=mul(pos,-1.5f*RS/r3);
+
+        dir=norm(add(dir,mul(accel,0.12f)));
+
+        prev=pos;
+        py=pos.y;
+
+        pos=add(pos,mul(dir,0.12f));
+
+        if(py*pos.y<0.0f){
+
+            float t=py/(py-pos.y);
+
+            V3 hit=add(prev,mul(sub(pos,prev),t));
+
+            float rr=sqrtf(hit.x*hit.x+hit.z*hit.z);
+
+            if(rr>=DIN && rr<=DOUT){
+
+                float phi=atan2f(hit.z,hit.x);
+
+                float doppler=0.7f+0.8f*(dir.x*hit.z-dir.z*hit.x)/rr;
+
+                if(doppler<0.3f)doppler=0.3f;
+
+                return mul(disk(rr,phi),doppler);
             }
         }
     }
-    return v3(0.0f, 0.0f, 0.0f);
+
+    return v3(0,0,0);
 }
 
-/* ---------- color to ANSI 256 ---------- */
-static int rgb_to_ansi(V3 c) {
-    float r = c.x, g = c.y, b = c.z;
-    r = powf(r < 0 ? 0 : r > 1 ? 1 : r, 1.0f / 2.2f);
-    g = powf(g < 0 ? 0 : g > 1 ? 1 : g, 1.0f / 2.2f);
-    b = powf(b < 0 ? 0 : b > 1 ? 1 : b, 1.0f / 2.2f);
-    int ri = (int)(r * 5.0f + 0.5f);
-    int gi = (int)(g * 5.0f + 0.5f);
-    int bi = (int)(b * 5.0f + 0.5f);
-    return 16 + 36 * ri + 6 * gi + bi;
-}
+int main(){
 
-/* ---------- main ---------- */
-int main(void) {
-    printf("\x1b[?25l\x1b[2J");
-    float angle = 0.0f;
-    char  line[WIDTH * 24 + 32];
+    SDL_Init(SDL_INIT_VIDEO);
 
-    for (;;) {
-        /* Camera orbits the BH at radius ~9, slightly above the disk */
-        V3 cam = v3(9.0f * cosf(angle), 1.6f, 9.0f * sinf(angle));
-        V3 fwd = vnorm(vsub(v3(0, 0, 0), cam));
-        V3 right = vnorm(vcross(fwd, v3(0, 1, 0)));
-        V3 up = vcross(right, fwd);
+    SDL_Window *win=SDL_CreateWindow(
+        "CPU Black Hole",
+        SDL_WINDOWPOS_CENTERED,
+        SDL_WINDOWPOS_CENTERED,
+        W,H,0);
 
-        const float FOV          = 0.95f;
-        const float ASPECT_CHAR  = 0.5f;
+    SDL_Renderer *ren=SDL_CreateRenderer(win,-1,SDL_RENDERER_ACCELERATED);
 
-        printf("\x1b[H");
-        for (int y = 0; y < HEIGHT; y++) {
-            int prev = -1;
-            char *q = line;
-            for (int x = 0; x < WIDTH; x++) {
-                float u = (float)(x - WIDTH/2) / (WIDTH/2);
-                float v = (float)(HEIGHT/2 - y) / (HEIGHT/2);
-                V3 dir = vnorm(vadd(vadd(vmul(right, u * FOV),
-                                         vmul(up,    v * FOV * ASPECT_CHAR)),
-                                    fwd));
-                V3 c = trace_photon(cam, dir);
-                int col = rgb_to_ansi(c);
-                if (col != prev) {
-                    q += sprintf(q, "\x1b[48;5;%dm", col);
-                    prev = col;
-                }
-                *q++ = ' ';
-            }
-            q += sprintf(q, "\x1b[0m\n");
-            fwrite(line, 1, q - line, stdout);
+    SDL_Texture *tex=SDL_CreateTexture(
+        ren,
+        SDL_PIXELFORMAT_ARGB8888,
+        SDL_TEXTUREACCESS_STREAMING,
+        W,H);
+
+    uint32_t *pixels=(uint32_t*)malloc(W*H*4);
+
+    float angle=0;
+
+    int running=1;
+
+    while(running){
+
+        SDL_Event e;
+        while(SDL_PollEvent(&e)){
+            if(e.type==SDL_QUIT) running=0;
         }
-        fflush(stdout);
 
-        angle += 0.012f;
-        usleep(15000);
+        V3 cam=v3(10*cosf(angle),1.8f,10*sinf(angle));
+
+        V3 fwd=norm(mul(cam,-1));
+        V3 right=norm(cross(fwd,v3(0,1,0)));
+        V3 up=cross(right,fwd);
+
+        float fov=1.0f;
+
+        for(int y=0;y<H;y++){
+
+            for(int x=0;x<W;x++){
+
+                float u=(2.0f*x-W)/(float)H;
+                float v=(H-2.0f*y)/(float)H;
+
+                V3 dir=norm(add(add(
+                    mul(right,u*fov),
+                    mul(up,v*fov)),
+                    fwd));
+
+                V3 c=trace(cam,dir);
+
+                c.x=c.x/(1+c.x);
+                c.y=c.y/(1+c.y);
+                c.z=c.z/(1+c.z);
+
+                c.x=powf(c.x,1.0f/2.2f);
+                c.y=powf(c.y,1.0f/2.2f);
+                c.z=powf(c.z,1.0f/2.2f);
+
+                int r=(int)(255*c.x);
+                int g=(int)(255*c.y);
+                int b=(int)(255*c.z);
+
+                if(r>255)r=255;
+                if(g>255)g=255;
+                if(b>255)b=255;
+
+                pixels[y*W+x]=
+                    (255<<24)|(r<<16)|(g<<8)|b;
+            }
+        }
+
+        SDL_UpdateTexture(tex,NULL,pixels,W*4);
+
+        SDL_RenderClear(ren);
+        SDL_RenderCopy(ren,tex,NULL,NULL);
+        SDL_RenderPresent(ren);
+
+        angle+=0.01f;
     }
+
+    free(pixels);
+    SDL_DestroyTexture(tex);
+    SDL_DestroyRenderer(ren);
+    SDL_DestroyWindow(win);
+    SDL_Quit();
+
     return 0;
 }
-

@@ -123,23 +123,6 @@ A standard camera basis (`fwd`, `right`, `up`) is constructed and rays are launc
 
 ---
 
-## 6. ANSI 256-Color Output
-
-Each photon's final RGB color is gamma-corrected and quantized to the 6x6x6 RGB cube of ANSI 256 colors:
-
-```
-index = 16 + 36 * R + 6 * G + B    (with R, G, B in [0, 5])
-```
-
-The pixel is printed as a space with that color as its background:
-
-```
-printf("\x1b[48;5;%dm ", index);
-```
-
-Adjacent pixels with the same color share one escape code to keep output fast.
-
----
 
 # Build
 
