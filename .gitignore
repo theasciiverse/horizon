@@ -3,3 +3,6 @@ horizon
 *.o
 *.dSYM
 *.recheck
+out/
+stage/
+dist/
