@@ -1,3 +1,7 @@
+<p align="center"><a href="https://asciiverse.sh"><img src="https://asciiverse.sh/img/logo.png" alt="Asciiverse: where text comes alive" width="396"></a></p>
+
+> Part of [Asciiverse](https://asciiverse.sh), a free collection of over 400 terminal games and programs, old and new, installed and launched by one small client, [av](https://asciiverse.sh/get-av.html). To run this one: `av install horizon`
+
 # Schwarzschild Black Hole in C
 
 A terminal-based, real-time renderer of a non-rotating (Schwarzschild) black hole, complete with a glowing accretion disk and gravitational lensing of the background — written entirely in C.
