@@ -53,7 +53,12 @@ jobs:
           name: ${{ matrix.target }}
           path: dist/*
 
+  # The real macOS build, off while GitHub's Mac runners are oversubscribed:
+  # this release changes only Windows, so macos-carry brings the macOS
+  # archives over unchanged from MAC_FROM. To build on Mac again, drop the
+  # if line and put macos back in release's needs.
   macos:
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,9 +86,18 @@ jobs:
           path: dist/*
 
   windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-gnu, cross: x86_64-w64-mingw32 }
+          - { target: aarch64-pc-windows-gnu, cross: aarch64-w64-mingw32 }
     runs-on: ubuntu-24.04
     env:
-      TARGET: x86_64-pc-windows-gnu
+      TARGET: ${{ matrix.target }}
+      CROSS: ${{ matrix.cross }}
+      LLVM_MINGW: llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64
+      LLVM_MINGW_SHA256: a6e2251b0e80035795726afe6b8f5be7c095826ff28434188ce18c4b82f0802b
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,18 +106,46 @@ jobs:
       - name: Build and package
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 zip
-          CC=x86_64-w64-mingw32-gcc LDFLAGS="-static -s" EXE=.exe asciiverse/build.sh
+          sudo apt-get install -y -qq zip
+          if [ "$CROSS" = x86_64-w64-mingw32 ]; then
+            sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          else
+            curl -fsSL -o "$RUNNER_TEMP/llvm-mingw.tar.xz" \
+              "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$LLVM_MINGW.tar.xz"
+            echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/llvm-mingw.tar.xz" | sha256sum -c
+            tar -xJf "$RUNNER_TEMP/llvm-mingw.tar.xz" -C "$RUNNER_TEMP"
+            export PATH="$RUNNER_TEMP/$LLVM_MINGW/bin:$PATH"
+            echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+          fi
+          CC=$CROSS-gcc LDFLAGS="-static -s" EXE=.exe asciiverse/build.sh
           file out/horizon.exe
           asciiverse/package.sh $TARGET
 
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
+          name: ${{ env.TARGET }}
+          path: dist/*
+
+  macos-carry:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MAC_FROM: "v2026.06.09-av.1"
+    steps:
+      - name: macOS archives from the previous release, unchanged
+        run: |
+          mkdir -p dist
+          gh release download "$MAC_FROM" -R "$GITHUB_REPOSITORY" -p '*-apple-darwin*' -D dist
+          ls -l dist
+          test "$(ls dist | wc -l)" -ge 2
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: carried-apple-darwin
           path: dist/*
 
   release:
-    needs: [linux, macos, windows]
+    needs: [linux, macos-carry, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4

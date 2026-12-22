@@ -58,3 +58,9 @@ Changed:
   sending keys through tmux; `asciiverse/cast-cap-fps.py` re-encodes it
   (from demos/calm, plus raw UTF-8 and rounding 24-bit colours to steps,
   so a shaded scene that changes every cell stays a few MB).
+
+- Windows ARM64 (aarch64-pc-windows-gnu, v2026.06.09-av.2): the same Windows build,
+  cross-compiled on Linux with llvm-mingw 20261202 (pinned by sha256) beside
+  the x64 MinGW build. No source change.
+- macOS archives in v2026.06.09-av.2 are carried over unchanged from v2026.06.09-av.1 (Mac
+  runners oversubscribed; no Mac-side change).
